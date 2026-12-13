@@ -1,0 +1,4 @@
+case_id,objective,status,expected_allocations,actual_allocations,expected_unallocated_usd,actual_unallocated_usd,evidence,result
+case_36,net_value,PASS,ad_09 / scope_1379: $125.00,ad_09 / scope_1379: $125.00,0.0,0.0,"delivery_2372, delivery_2373; signed contributions $22 and $25; net values $4819.36 and $4259.36",All checks passed.
+case_37,cost_per_outcome,PASS,ad_98 / scope_655: $65.00; ad_98 / scope_656: $35.00,ad_98 / scope_655: $65.00; ad_98 / scope_656: $35.00,30.0,30.0,"delivery_1314, delivery_1315, delivery_1316; verified delivery-level outcomes and secondary rates",All checks passed.
+case_54,max_confirmed_outcomes,FAIL,ad_41 / scope_336: $150.00,ad_41 / scope_336: $89.00; ad_42 / scope_336: $71.00,10.0,0.0,ad-limit_713 and ad-limit_715; delivery_825 and delivery_826; outcome-report_1654 and outcome-report_1653; one indivisible block allowed,Allocation mismatch; Unallocated budget mismatch
