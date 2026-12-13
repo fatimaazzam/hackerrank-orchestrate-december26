@@ -27,6 +27,11 @@ class AgentOrchestrator:
             "contribution_per_unit_by_ad", {}
         )
 
+        # Net-value requests may state one value per outcome in a column.
+        default_contribution = None
+        if request["objective"] == "net_value" and request.get("outcome_value_usd"):
+            default_contribution = float(request["outcome_value_usd"])
+
         eligible_scopes = self.repository.get_eligible_scopes(case_id)
 
         scope_ids = [
@@ -175,7 +180,9 @@ class AgentOrchestrator:
                         success_event=success_event,
                         secondary_metric=secondary_metric,
                         contribution_per_unit=(
-                            contribution_per_unit_by_ad.get(ad_id)
+                            contribution_per_unit_by_ad.get(
+                                ad_id, default_contribution
+                            )
                         ),
                         as_of=as_of
                     )
@@ -267,7 +274,9 @@ class AgentOrchestrator:
                     success_event=success_event,
                     secondary_metric=secondary_metric,
                     contribution_per_unit=(
-                        contribution_per_unit_by_ad.get(ad_id)
+                        contribution_per_unit_by_ad.get(
+                                ad_id, default_contribution
+                            )
                     ),
                     as_of=as_of
                 )

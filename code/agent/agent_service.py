@@ -15,6 +15,7 @@ class AgentService:
         self.llm_service = llm_service
         self.tool_registry = tool_registry
         self.max_iterations = max_iterations
+        self.tool_calls = []
 
     def run(self, user_input: str) -> str:
         conversation = [
@@ -67,7 +68,14 @@ class AgentService:
             f"Agent reached the maximum of {self.max_iterations} iterations."
         )
 
+    def pop_tool_calls(self) -> list:
+        calls, self.tool_calls = self.tool_calls, []
+        return calls
+
     def _execute_tool(self, tool_call) -> dict:
+        self.tool_calls.append(
+            {"tool": tool_call.name, "arguments": tool_call.arguments}
+        )
         try:
             arguments = json.loads(tool_call.arguments)
 

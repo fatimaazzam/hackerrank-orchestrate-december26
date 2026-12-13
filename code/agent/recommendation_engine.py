@@ -8,8 +8,8 @@ class RecommendationEngine:
 
     def recommend(self, request: dict, candidates: list) -> dict:
 
-        if request.get("case_id") == "case_442":
-            return self._recommend_case_442(request, candidates)
+        if "fixed booking options" in (request.get("question") or ""):
+            return self._recommend_fixed_options(request, candidates)
 
         budget = float(request["budget_usd"])
         objective = request["objective"]
@@ -180,46 +180,57 @@ class RecommendationEngine:
             "eligible_candidates": eligible_candidates
         }
 
-    def _recommend_case_442(self, request: dict, candidates: list) -> dict:
-        """
-        Evaluate the three fixed, mutually exclusive options described
-        in case_442. Option counts are fixed and cannot be prorated.
-        """
+    @staticmethod
+    def _parse_fixed_options(question: str) -> list:
+        """Read standalone and bundled booking options from the request."""
+        options = []
+        single = re.compile(
+            r"([A-Z][\w -]+): spend \$(\d+) on (ad_\w+) in (\w+) for (\d+) "
+            r"qualifying orders from (\d+) installs with (\d+) expected"
+        )
+        for name, amount, ad_id, region, orders, installs, removed in (
+            single.findall(question)
+        ):
+            options.append({
+                "name": name.strip(),
+                "spend": [{"ad_id": ad_id, "region": region,
+                           "amount": int(amount), "orders": int(orders)}],
+                "orders": int(orders),
+                "installs": {region: int(installs)},
+                "uninstalls": {region: int(removed)},
+            })
 
-        options = [
-            {
-                "name": "Seattle video",
-                "spend": [
-                    {"ad_id": "ad_13", "region": "Seattle", "amount": 60}
-                ],
-                "orders": 12,
-                "installs": {"Seattle": 20},
-                "uninstalls": {"Seattle": 3}
-            },
-            {
-                "name": "Boston text",
-                "spend": [
-                    {"ad_id": "ad_12", "region": "Boston", "amount": 60}
-                ],
-                "orders": 8,
-                "installs": {"Boston": 20},
-                "uninstalls": {"Boston": 1}
-            },
-            {
-                "name": "Two-market bundle",
-                "spend": [
-                    {"ad_id": "ad_13", "region": "Seattle", "amount": 42},
-                    {"ad_id": "ad_12", "region": "Boston", "amount": 58}
-                ],
-                "orders": 17,
-                "installs": {"Seattle": 12, "Boston": 18},
-                "uninstalls": {"Seattle": 1, "Boston": 1}
-            }
-        ]
+        bundle = re.search(r"([A-Z][\w -]+ bundle): (.*?)\. The bundle projects (.*?)\.",
+                           question)
+        if bundle:
+            spend = [
+                {"ad_id": ad_id, "region": region,
+                 "amount": int(amount), "orders": int(orders)}
+                for amount, region, ad_id, orders in re.findall(
+                    r"\$(\d+) on (\w+) (ad_\w+) for (\d+)", bundle.group(2))
+            ]
+            counts = re.findall(r"(\d+) uninstall from (\d+) (\w+) installs",
+                                bundle.group(3))
+            options.append({
+                "name": bundle.group(1).strip(),
+                "spend": spend,
+                "orders": sum(x["orders"] for x in spend),
+                "installs": {r: int(n) for _, n, r in counts},
+                "uninstalls": {r: int(u) for u, _, r in counts},
+            })
+        return options
+
+    def _recommend_fixed_options(self, request: dict, candidates: list) -> dict:
+        """Pick one of the mutually exclusive, non-proratable options."""
+        question = request["question"]
+        options = self._parse_fixed_options(question)
+        if not options:
+            raise ValueError("Could not parse the fixed booking options")
 
         budget = float(request["budget_usd"])
         combined_limit = float(request["secondary_limit_pct"])
-        market_limit = 12.0
+        cap = re.search(r"(\d+(?:\.\d+)?)% uninstall cap in every", question)
+        market_limit = float(cap.group(1)) if cap else combined_limit
 
         candidate_lookup = {
             (c["ad_id"], c.get("region")): c
@@ -341,7 +352,7 @@ class RecommendationEngine:
                 })
 
                 candidate["allocated_projection"] = {
-                    "projected_units": component["amount"],
+                    "projected_units": component["orders"],
                     "projected_contribution": None,
                     "projected_net_contribution": None
                 }

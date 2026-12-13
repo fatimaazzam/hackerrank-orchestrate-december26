@@ -2,6 +2,7 @@
 import argparse
 import csv
 import json
+import os
 import re
 import sys
 from datetime import datetime
@@ -199,6 +200,13 @@ IMPORTANT RULES:
 6. Recommend creative changes only when supported by evidence.
 7. Report A/B comparisons only when the evidence supports them.
 8. If evidence is insufficient, return empty arrays rather than inventing findings.
+9. If the question asks for creative advice, an edit or a brief, give at least
+   one creative recommendation grounded in the retrieved ad copy or metrics.
+10. If the question asks for a test or comparison, report the completed one or
+    propose one: arms, what changes, what stays fixed, and the decision rule.
+11. For priced tests, total both arms and one-time fees, compare that with the
+    unallocated budget, and check delivery plus reporting time against any date.
+12. Do not describe image or video details you have not actually been shown.
 
 Return ONLY a valid JSON object with exactly these top-level fields:
 
@@ -228,6 +236,8 @@ def process_request(
     agent,
     output_builder,
     use_llm=True,
+    traces=None,
+    llm_failures=None,
 ):
     result = orchestrator.process_request(request)
 
@@ -240,6 +250,8 @@ def process_request(
             analysis = parse_llm_analysis(response)
 
             if not analysis:
+                if llm_failures is not None:
+                    llm_failures.append(request.get("case_id"))
                 print(
                     f"Warning: Could not parse LLM analysis for "
                     f"{request.get('case_id')}.",
@@ -247,6 +259,8 @@ def process_request(
                 )
 
         except Exception as exc:
+            if llm_failures is not None:
+                llm_failures.append(request.get("case_id"))
             print(
                 f"Warning: LLM analysis failed for "
                 f"{request.get('case_id')}: {exc}",
@@ -261,7 +275,51 @@ def process_request(
 
     output_builder.validate_row(row)
 
+    if traces is not None:
+        traces.append({
+            "case_id": request.get("case_id"),
+            "eligible_scopes": [s["scope_id"] for s in result["eligible_scopes"]],
+            "evidence_ids": [e["source_id"] for e in json.loads(row["evidence_refs_json"])],
+            "tool_calls": agent.pop_tool_calls() if use_llm else [],
+            "llm_analysis_ok": bool(analysis) if use_llm else None,
+            "allocations": json.loads(row["allocations_json"]),
+        })
+
     return row
+
+
+def write_traces(traces):
+    path = Path(__file__).with_name("agent_traces.jsonl")
+    with path.open("w", encoding="utf-8") as file:
+        for trace in traces:
+            file.write(json.dumps(trace, default=str) + "\n")
+
+
+def write_usage_report(llm, request_count, failures):
+    # USD per million tokens. Check these against current provider pricing.
+    price_in = float(os.getenv("PRICE_INPUT_PER_M", "0.40"))
+    price_out = float(os.getenv("PRICE_OUTPUT_PER_M", "1.60"))
+    total = llm.input_tokens + llm.output_tokens
+    cost = (llm.input_tokens * price_in + llm.output_tokens * price_out) / 1e6
+
+    Path(__file__).with_name("usage_report.md").write_text(f"""# Token usage and cost (final full run)
+
+| Item | Value |
+|---|---|
+| Provider | OpenAI |
+| Model | {llm.model} |
+| Requests | {request_count} |
+| Model calls | {llm.calls} |
+| Input tokens | {llm.input_tokens} |
+| Output tokens | {llm.output_tokens} |
+| Total tokens | {total} |
+| Average tokens per request | {total / request_count:.1f} |
+| Estimated total cost (USD) | {cost:.4f} |
+| Estimated cost per request (USD) | {cost / request_count:.6f} |
+| Cases without usable LLM analysis | {len(failures)} |
+
+Prices assumed: ${price_in} input and ${price_out} output per million tokens.
+""", encoding="utf-8")
 
 
 def main():
@@ -314,6 +372,8 @@ def main():
         agent = create_agent(str(DATASET_DIR))
 
     rows = []
+    traces = []
+    llm_failures = []
 
     for index, request in enumerate(requests, start=1):
         case_id = request.get("case_id", f"row_{index}")
@@ -330,6 +390,8 @@ def main():
                 agent=agent,
                 output_builder=output_builder,
                 use_llm=not args.no_llm,
+                traces=traces,
+                llm_failures=llm_failures,
             )
 
             rows.append(row)
@@ -352,10 +414,19 @@ def main():
             file,
             fieldnames=columns,
             extrasaction="ignore",
+            lineterminator="\n",
         )
 
         writer.writeheader()
         writer.writerows(rows)
+
+    write_traces(traces)
+
+    if not args.no_llm and args.limit is None:
+        write_usage_report(agent.llm_service, len(requests), llm_failures)
+
+    if llm_failures:
+        print(f"LLM analysis failed for {len(llm_failures)} cases: {llm_failures}")
 
     print()
     print(f"Successfully generated: {OUTPUT_FILE}")
